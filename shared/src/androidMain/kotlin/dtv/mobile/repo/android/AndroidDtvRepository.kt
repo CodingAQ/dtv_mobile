@@ -790,7 +790,6 @@ class AndroidDtvRepository(
         val appliedQualityId = resolved.appliedRate
           ?.takeIf { it >= 0 }
           ?.toString()
-          ?: rate.toString()
         ResolvedPlayback(
           url = resolved.url,
           qualityId = appliedQualityId,

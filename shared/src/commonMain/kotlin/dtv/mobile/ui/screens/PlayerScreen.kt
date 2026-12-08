@@ -261,6 +261,16 @@ fun PlayerScreen(
         Text("播放设置", style = MaterialTheme.typography.titleMedium)
 
         Text("画质 · 当前线路", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+        if (s.platform == Platform.Douyu && playbackState.playback != null) {
+          playbackState.currentQualityId?.let { qualityId ->
+            val appliedLine = PlaybackSelectionResolver.effectiveLine(playbackOptions, playbackState.currentLineId)
+            val appliedQuality = appliedLine?.let { PlaybackSelectionResolver.quality(it, qualityId) }
+            Text(
+              "实际画质：${appliedQuality?.label ?: "档位 $qualityId"}",
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        }
         RowWrap(
           items = listOf("自动" to null) + currentQualities.map { it.label to it.id },
           selected = selectedQualityId,
