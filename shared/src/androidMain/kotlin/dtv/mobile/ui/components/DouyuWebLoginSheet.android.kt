@@ -53,7 +53,10 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import dtv.mobile.platform.douyu.DouyuCookieHeader
 import dtv.mobile.platform.douyu.DouyuCookieStoreAndroid
+import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
 
@@ -72,7 +75,7 @@ private val DOUYU_COOKIE_PROBE_URLS = listOf(
 private const val JS_READ_QR = """
 (function(){
   var c = document.querySelector('.js-qrcode-con canvas');
-  return c ? JSON.stringify(c.toDataURL('image/png')) : '""';
+  return c ? c.toDataURL('image/png') : null;
 })()
 """
 private const val JS_REFRESH_QR = """
@@ -136,6 +139,18 @@ private fun decodeQrContent(bitmap: Bitmap): String? = runCatching {
   QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
 }.getOrNull()
 
+internal suspend fun awaitDouyuQrDataUrl(
+  previousDataUrl: String?,
+  readDataUrl: suspend () -> String?,
+): String? = withTimeoutOrNull(12_000) {
+  var dataUrl = readDataUrl()
+  while (dataUrl.isNullOrBlank() || dataUrl == previousDataUrl) {
+    delay(300)
+    dataUrl = readDataUrl()
+  }
+  dataUrl
+}
+
 private enum class DouyuLoginTab { QR, SMS }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,22 +184,12 @@ actual fun DouyuWebLoginSheet(
   var code by remember { mutableStateOf("") }
   var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
   var qrContent by remember { mutableStateOf<String?>(null) }
+  var lastQrDataUrl by remember { mutableStateOf<String?>(null) }
+  var qrAttempt by remember { mutableStateOf(0) }
+  var qrLoading by remember { mutableStateOf(true) }
   var status by remember { mutableStateOf("请使用斗鱼 APP 扫码，或用手机号验证码登录") }
   var lastCookie by remember { mutableStateOf<String?>(null) }
   var finished by remember { mutableStateOf(false) }
-
-  fun refreshQr() {
-    webView.evaluateJavascript(JS_READ_QR) { raw ->
-      val dataUrl = runCatching { json.decodeFromString<String>(raw) }.getOrNull()
-      val base64 = dataUrl?.substringAfter("base64,", "")
-      if (!base64.isNullOrBlank()) {
-        val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
-        val bitmap = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-        qrBitmap = bitmap
-        qrContent = bitmap?.let(::decodeQrContent)
-      }
-    }
-  }
 
   fun probeAndMaybeFinish() {
     if (finished) return
@@ -213,27 +218,41 @@ actual fun DouyuWebLoginSheet(
   }
 
   LaunchedEffect(Unit) {
-    while (true) {
+    while (!finished) {
       probeAndMaybeFinish()
-      if (tab == DouyuLoginTab.QR && qrBitmap == null) refreshQr()
       delay(1500)
     }
   }
 
-  LaunchedEffect(tab) {
-    when (tab) {
-      DouyuLoginTab.QR -> refreshQr()
-      DouyuLoginTab.SMS -> webView.evaluateJavascript(JS_SHOW_SMS) { }
+  LaunchedEffect(webView, tab, qrAttempt) {
+    if (tab == DouyuLoginTab.SMS) {
+      webView.evaluateJavascript(JS_SHOW_SMS, null)
+      return@LaunchedEffect
     }
-  }
-
-  DisposableEffect(Unit) {
-    webView.webViewClient = object : WebViewClient() {
-      override fun onPageFinished(view: WebView?, url: String?) {
-        refreshQr()
-        probeAndMaybeFinish()
+    if (qrBitmap != null) return@LaunchedEffect
+    qrLoading = true
+    val dataUrl = awaitDouyuQrDataUrl(lastQrDataUrl) {
+      suspendCancellableCoroutine { continuation ->
+        webView.evaluateJavascript(JS_READ_QR) { raw ->
+          val value = runCatching { json.decodeFromString<String>(raw) }.getOrNull()
+          continuation.resume(value?.takeIf { it.startsWith("data:image/png;base64,") })
+        }
       }
     }
+    val bitmap = dataUrl?.substringAfter(',')?.let { base64 ->
+      val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
+      bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    }
+    if (bitmap != null) {
+      lastQrDataUrl = dataUrl
+      qrBitmap = bitmap
+      qrContent = decodeQrContent(bitmap)
+    }
+    qrLoading = false
+  }
+
+  DisposableEffect(webView) {
+    webView.webViewClient = WebViewClient()
     runCatching { cookieManager.setAcceptThirdPartyCookies(webView, true) }
     webView.loadUrl(DOUYU_LOGIN_URL)
 
@@ -297,8 +316,10 @@ actual fun DouyuWebLoginSheet(
                   )
                 }
               }
-            } else {
+            } else if (qrLoading) {
               CircularProgressIndicator()
+            } else {
+              Text("未获取到新二维码，请刷新重试")
             }
           }
           Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -306,8 +327,15 @@ actual fun DouyuWebLoginSheet(
               onClick = {
                 qrBitmap = null
                 qrContent = null
-                webView.evaluateJavascript(JS_REFRESH_QR) { refreshQr() }
+                qrLoading = true
+                if (lastQrDataUrl == null) {
+                  webView.loadUrl(DOUYU_LOGIN_URL)
+                } else {
+                  webView.evaluateJavascript(JS_REFRESH_QR, null)
+                }
+                qrAttempt += 1
               },
+              enabled = !qrLoading,
             ) { Text("刷新二维码") }
           }
         }
