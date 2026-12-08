@@ -162,9 +162,9 @@ interface DtvRepository {
 
   suspend fun clearBilibiliCookie()
 
-  suspend fun getDouyuCookie(): String?
+  val douyuLoggedIn: Flow<Boolean>
 
-  suspend fun mergeDouyuCookie(cookieHeader: String)
+  suspend fun saveDouyuCookie(cookieHeader: String)
 
   suspend fun clearDouyuCookie()
 }

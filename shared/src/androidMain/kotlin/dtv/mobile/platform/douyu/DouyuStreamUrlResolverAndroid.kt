@@ -7,26 +7,21 @@ import dtv.mobile.util.decodeHtmlEntities
 import dtv.mobile.util.jsonElementToInt
 import dtv.mobile.util.jsonElementToString
 import io.ktor.client.HttpClient
-import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
-import io.ktor.client.request.headers
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.contentType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToLong
 
-class DouyuStreamUrlResolverAndroid(
-  private val appContext: Context,
+internal class DouyuStreamUrlResolverAndroid(
+  appContext: Context,
   private val client: HttpClient,
-  private val cookieProvider: () -> String? = { null },
+  sessionProvider: () -> DouyuSession?,
+  onUnauthorized: suspend (DouyuSession) -> Unit,
 ) {
   private val signer = DouyuJsSignerAndroid(appContext)
+  private val playClient = DouyuH5PlayClient(client, sessionProvider, onUnauthorized)
   private val json = Json {
     ignoreUnknownKeys = true
     isLenient = true
@@ -116,18 +111,7 @@ class DouyuStreamUrlResolverAndroid(
   }
 
   private suspend fun getPlayQualities(roomId: String, signData: String): InternalPlayInfo {
-    val payload = buildQualityPayload(signData)
-    val url = "https://www.douyu.com/lapi/live/getH5Play/$roomId"
-    val httpResp = client.post(url) {
-      contentType(ContentType.Application.FormUrlEncoded)
-      douyuHeaders(roomId)
-      setBody(payload)
-    }
-    val text = httpResp.bodyAsText().trim()
-    val resp = json.decodeFromString(DouyuH5PlayResponse.serializer(), text)
-
-    if (resp.error != 0) error("getH5Play error ${resp.error}: ${resp.msg ?: "failed"}")
-    val data = resp.data ?: error("No data field in response")
+    val data = playClient.fetch(roomId, buildQualityPayload(signData))
 
     val cdns = data.cdnsWithName.orEmpty().mapNotNull { it.cdn?.trim() }.filter { it.isNotEmpty() }
       .sortedWith(compareBy({ it.startsWith("scdn") }, { it }))
@@ -149,18 +133,7 @@ class DouyuStreamUrlResolverAndroid(
     rate: Int,
     cdn: String,
   ): DouyuResolvedUrl {
-    val payload = "$signData&cdn=$cdn&rate=$rate"
-    val url = "https://www.douyu.com/lapi/live/getH5Play/$roomId"
-    val httpResp = client.post(url) {
-      contentType(ContentType.Application.FormUrlEncoded)
-      douyuHeaders(roomId)
-      setBody(payload)
-    }
-    val text = httpResp.bodyAsText().trim()
-    val resp = json.decodeFromString(DouyuH5PlayResponse.serializer(), text)
-
-    if (resp.error != 0) error("getH5Play error ${resp.error}: ${resp.msg ?: "failed"}")
-    val data = resp.data ?: error("No data field in response")
+    val data = playClient.fetch(roomId, "$signData&cdn=$cdn&rate=$rate")
     val rtmpUrl = data.rtmpUrl ?: error("No rtmp_url field")
     val rtmpLive = data.rtmpLive?.let(::decodeHtmlEntities) ?: error("No rtmp_live field")
     return DouyuResolvedUrl(
@@ -171,17 +144,6 @@ class DouyuStreamUrlResolverAndroid(
 
   private fun buildQualityPayload(signData: String): String =
     "$signData&cdn=&rate=-1&ver=$DOUYU_WEB_VER&iar=1&ive=1&hevc=0&fa=0"
-
-  private fun HttpRequestBuilder.douyuHeaders(roomId: String) {
-    headers {
-      set(HttpHeaders.Referrer, "https://www.douyu.com/$roomId")
-      set(HttpHeaders.UserAgent, DOUYU_USER_AGENT)
-      cookieProvider()
-        ?.let { DouyuCookieHeader.sanitize(it, DEFAULT_DOUYU_DID) }
-        ?.takeIf { it.isNotBlank() }
-        ?.let { set(HttpHeaders.Cookie, it) }
-    }
-  }
 
   private fun selectCdn(requested: String?, available: List<String>): String {
     val target = requested?.trim()?.lowercase().orEmpty()
@@ -263,9 +225,6 @@ class DouyuStreamUrlResolverAndroid(
 
   private companion object {
     const val DEFAULT_DOUYU_CDN = "ws-h5"
-    const val DEFAULT_DOUYU_DID = "10000000000000000000000000001501"
     const val DOUYU_WEB_VER = "Douyu_223061205"
-    const val DOUYU_USER_AGENT =
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 Edg/114.0.1823.43"
   }
 }

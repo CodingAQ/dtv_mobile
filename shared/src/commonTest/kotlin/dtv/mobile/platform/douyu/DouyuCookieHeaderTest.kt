@@ -3,7 +3,9 @@ package dtv.mobile.platform.douyu
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.io.encoding.Base64
 
 class DouyuCookieHeaderTest {
   @Test
@@ -45,11 +47,24 @@ class DouyuCookieHeaderTest {
   }
 
   @Test
-  fun isLoggedInRequiresDesktopH5Tokens() {
-    assertTrue(DouyuCookieHeader.isLoggedIn("acf_auth=A; acf_jwt_token=J"))
-    assertFalse(DouyuCookieHeader.isLoggedIn("acf_auth=A"))
-    assertFalse(DouyuCookieHeader.isLoggedIn("m_uid=42; m_stk=S"))
-    assertFalse(DouyuCookieHeader.isLoggedIn("dy_auth=web"))
-    assertFalse(DouyuCookieHeader.isLoggedIn(null))
+  fun createsSessionOnlyWithBothDesktopTokens() {
+    assertNotNull(DouyuCookieHeader.session("acf_auth=A; acf_jwt_token=J", nowMillis = 0))
+    assertNull(DouyuCookieHeader.session("acf_auth=A", nowMillis = 0))
+    assertNull(DouyuCookieHeader.session("m_uid=42; m_stk=S", nowMillis = 0))
+    assertNull(DouyuCookieHeader.session("dy_auth=web", nowMillis = 0))
+    assertNull(DouyuCookieHeader.session(null, nowMillis = 0))
+  }
+
+  @Test
+  fun rejectsStoredSessionAtJwtExpiry() {
+    val payload = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+      .encode("""{"exp":1700000000}""".encodeToByteArray())
+    val header = "acf_auth=A; acf_jwt_token=h.$payload.s; LTP0=unused"
+    val expiry = 1_700_000_000_000L
+
+    val session = assertNotNull(DouyuCookieHeader.session(header, nowMillis = expiry - 1))
+    assertEquals(expiry, session.expiresAtMillis)
+    assertEquals("acf_auth=A; acf_jwt_token=h.$payload.s", session.cookieHeader)
+    assertNull(DouyuCookieHeader.session(header, nowMillis = expiry))
   }
 }

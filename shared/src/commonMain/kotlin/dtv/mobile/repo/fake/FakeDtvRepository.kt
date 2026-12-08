@@ -19,6 +19,7 @@ import dtv.mobile.repo.PlaybackOptions
 import dtv.mobile.repo.PlaybackQuality
 import dtv.mobile.repo.ResolvedPlayback
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.random.Random
 
@@ -201,9 +202,9 @@ class FakeDtvRepository : DtvRepository {
 
   override suspend fun clearBilibiliCookie() {}
 
-  override suspend fun getDouyuCookie(): String? = null
+  override val douyuLoggedIn = flowOf(false)
 
-  override suspend fun mergeDouyuCookie(cookieHeader: String) {}
+  override suspend fun saveDouyuCookie(cookieHeader: String) {}
 
   override suspend fun clearDouyuCookie() {}
 

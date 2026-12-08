@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,7 +75,7 @@ fun RootScaffold(appState: AppState) {
   var showBilibiliLoginSheet by remember { mutableStateOf(false) }
   var bilibiliLoggedIn by remember { mutableStateOf(false) }
   var showDouyuLoginSheet by remember { mutableStateOf(false) }
-  var douyuLoggedIn by remember { mutableStateOf(false) }
+  val douyuLoggedIn by appState.repo.douyuLoggedIn.collectAsState(initial = false)
   val scope = rememberCoroutineScope()
 
   LaunchedEffect(Unit) {
@@ -85,15 +86,8 @@ fun RootScaffold(appState: AppState) {
 
   LaunchedEffect(appState.currentScreen, appState.selectedPlatform) {
     if (appState.currentScreen != Screen.Platform) return@LaunchedEffect
-    when (appState.selectedPlatform) {
-      Platform.Bilibili -> {
-        bilibiliLoggedIn = !runSuspendCatching { appState.repo.getBilibiliCookie() }.getOrNull().isNullOrBlank()
-      }
-      Platform.Douyu -> {
-        douyuLoggedIn = !runSuspendCatching { appState.repo.getDouyuCookie() }.getOrNull().isNullOrBlank()
-      }
-      else -> Unit
-    }
+    if (appState.selectedPlatform != Platform.Bilibili) return@LaunchedEffect
+    bilibiliLoggedIn = !runSuspendCatching { appState.repo.getBilibiliCookie() }.getOrNull().isNullOrBlank()
   }
 
   if (showBilibiliLoginSheet) {
@@ -113,8 +107,7 @@ fun RootScaffold(appState: AppState) {
       onDismissRequest = { showDouyuLoginSheet = false },
       onCookieCaptured = { cookieHeader ->
         scope.launch {
-          appState.repo.mergeDouyuCookie(cookieHeader)
-          douyuLoggedIn = !appState.repo.getDouyuCookie().isNullOrBlank()
+          appState.repo.saveDouyuCookie(cookieHeader)
         }
       },
     )
@@ -184,7 +177,6 @@ fun RootScaffold(appState: AppState) {
             onDouyuLogoutClick = {
               scope.launch {
                 appState.repo.clearDouyuCookie()
-                douyuLoggedIn = false
               }
             },
             showThemeToggle = appState.currentScreen == Screen.Home,

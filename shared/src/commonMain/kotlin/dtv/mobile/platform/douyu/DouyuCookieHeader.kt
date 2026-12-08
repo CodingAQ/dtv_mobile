@@ -1,5 +1,11 @@
 package dtv.mobile.platform.douyu
 
+import kotlin.io.encoding.Base64
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
 /**
  * 斗鱼取流只认桌面 H5 的 acf_* 会话（移动 H5 的 m_* 实测无法解锁原画）。
  *
@@ -42,8 +48,31 @@ internal object DouyuCookieHeader {
     return pairs.joinToString("; ") { (name, value) -> "$name=$value" }
   }
 
-  fun isLoggedIn(header: String?): Boolean {
-    val pairs = parse(header)
-    return !pairs[AUTH_NAME].isNullOrBlank() && !pairs[JWT_NAME].isNullOrBlank()
+  fun session(header: String?, nowMillis: Long): DouyuSession? {
+    val sanitized = sanitize(header)
+    val pairs = parse(sanitized)
+    if (pairs[AUTH_NAME].isNullOrBlank()) return null
+    val token = pairs[JWT_NAME] ?: return null
+    val session = DouyuSession(sanitized, jwtExpiryMillis(token))
+    return session.takeUnless { it.isExpired(nowMillis) }
   }
+
+  private fun jwtExpiryMillis(token: String): Long? {
+    val parts = token.split('.', limit = 4)
+    if (parts.size != 3) return null
+    return runCatching {
+      val payload = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
+        .decode(parts[1]).decodeToString()
+      Json.parseToJsonElement(payload).jsonObject["exp"]?.jsonPrimitive?.doubleOrNull
+        ?.takeIf { it.isFinite() }
+        ?.let { (it * 1000).toLong() }
+    }.getOrNull()
+  }
+}
+
+internal class DouyuSession(
+  val cookieHeader: String,
+  val expiresAtMillis: Long?,
+) {
+  fun isExpired(nowMillis: Long): Boolean = expiresAtMillis?.let { nowMillis >= it } ?: false
 }

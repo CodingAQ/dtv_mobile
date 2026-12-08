@@ -76,9 +76,12 @@ class AndroidDtvRepository(
   private val douyuCate2DirectoryApi = DouyuCate2DirectoryApi(client)
   private val douyuCate3DirectoryApi = DouyuCate3DirectoryApi(client)
   private val douyuCookieStore = DouyuCookieStoreAndroid(appContext)
-  private val douyuStreamResolver = DouyuStreamUrlResolverAndroid(appContext, client) {
-    douyuCookieStore.getCookie()
-  }
+  private val douyuStreamResolver = DouyuStreamUrlResolverAndroid(
+    appContext = appContext,
+    client = client,
+    sessionProvider = douyuCookieStore::currentSession,
+    onUnauthorized = douyuCookieStore::clear,
+  )
   private val douyuDanmakuClient = DouyuDanmakuClientAndroid()
   private val douyuSearchApi = DouyuSearchApiAndroid(client)
 
@@ -890,12 +893,10 @@ class AndroidDtvRepository(
     bilibiliCookieStore.clear()
   }
 
-  override suspend fun getDouyuCookie(): String? {
-    return douyuCookieStore.getCookie()
-  }
+  override val douyuLoggedIn = douyuCookieStore.loggedIn
 
-  override suspend fun mergeDouyuCookie(cookieHeader: String) {
-    douyuCookieStore.mergeFromCookieHeader(cookieHeader)
+  override suspend fun saveDouyuCookie(cookieHeader: String) {
+    douyuCookieStore.save(cookieHeader)
   }
 
   override suspend fun clearDouyuCookie() {

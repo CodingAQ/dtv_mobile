@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
-import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
@@ -161,10 +160,9 @@ actual fun DouyuWebLoginSheet(
   onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
   val context = LocalContext.current
-  val store = remember { DouyuCookieStoreAndroid(context.applicationContext) }
-  val profileName = remember { store.webViewProfileName() }
+  val profileName = remember { DouyuCookieStoreAndroid.webViewProfileName() }
   val cookieManager = remember {
-    store.webViewCookieManager().apply { setAcceptCookie(true) }
+    DouyuCookieStoreAndroid.webViewCookieManager().apply { setAcceptCookie(true) }
   }
   val json = remember { Json { isLenient = true } }
 
@@ -187,34 +185,20 @@ actual fun DouyuWebLoginSheet(
   var lastQrDataUrl by remember { mutableStateOf<String?>(null) }
   var qrAttempt by remember { mutableStateOf(0) }
   var qrLoading by remember { mutableStateOf(true) }
-  var status by remember { mutableStateOf("请使用斗鱼 APP 扫码，或用手机号验证码登录") }
-  var lastCookie by remember { mutableStateOf<String?>(null) }
+  var status by remember { mutableStateOf("请使用斗鱼 APP 扫码登录") }
   var finished by remember { mutableStateOf(false) }
 
   fun probeAndMaybeFinish() {
     if (finished) return
-    runCatching { cookieManager.flush() }
-    val merged = DOUYU_COOKIE_PROBE_URLS.mapNotNull { url ->
-      cookieManager.getCookie(url)?.trim()?.takeIf { it.isNotBlank() }
-    }.distinct().joinToString("; ").trim().ifBlank { null }
-
-    if (DouyuCookieHeader.isLoggedIn(merged)) {
-      finished = true
-      status = "登录成功"
-      onCookieCaptured(merged!!)
-      onDismissRequest()
-      return
+    val headers = DOUYU_COOKIE_PROBE_URLS.mapNotNull { url ->
+      cookieManager.getCookie(url)?.takeIf { it.isNotBlank() }
     }
+    val session = DouyuCookieHeader.session(headers.distinct().joinToString("; "), System.currentTimeMillis())
+      ?: return
 
-    if (merged != lastCookie) {
-      lastCookie = merged
-      val names = DouyuCookieHeader.parse(merged).keys.sorted().joinToString(", ")
-      status = if (names.isEmpty()) {
-        "请使用斗鱼 APP 扫码，或用手机号验证码登录"
-      } else {
-        "等待 acf_auth / acf_jwt_token（检测到：$names）"
-      }
-    }
+    finished = true
+    onCookieCaptured(session.cookieHeader)
+    onDismissRequest()
   }
 
   LaunchedEffect(Unit) {

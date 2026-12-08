@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +55,7 @@ fun SearchScreen(
   var showBilibiliLoginSheet by remember { mutableStateOf(false) }
   var bilibiliLoggedIn by remember { mutableStateOf(false) }
   var showDouyuLoginSheet by remember { mutableStateOf(false) }
-  var douyuLoggedIn by remember { mutableStateOf(false) }
+  val douyuLoggedIn by appState.repo.douyuLoggedIn.collectAsState(initial = false)
 
   val placeholder = when (platform) {
     Platform.Huya -> "搜索虎牙主播/房间..."
@@ -91,12 +92,7 @@ fun SearchScreen(
       showBilibiliLoginSheet = false
       false
     }
-    douyuLoggedIn = if (platform == Platform.Douyu) {
-      !appState.repo.getDouyuCookie().isNullOrBlank()
-    } else {
-      showDouyuLoginSheet = false
-      false
-    }
+    if (platform != Platform.Douyu) showDouyuLoginSheet = false
   }
 
   if (platform == Platform.Bilibili && showBilibiliLoginSheet) {
@@ -116,8 +112,7 @@ fun SearchScreen(
       onDismissRequest = { showDouyuLoginSheet = false },
       onCookieCaptured = { cookieHeader ->
         scope.launch {
-          appState.repo.mergeDouyuCookie(cookieHeader)
-          douyuLoggedIn = !appState.repo.getDouyuCookie().isNullOrBlank()
+          appState.repo.saveDouyuCookie(cookieHeader)
         }
       },
     )
@@ -141,7 +136,6 @@ fun SearchScreen(
                 isDouyu && loggedIn -> {
                   scope.launch {
                     appState.repo.clearDouyuCookie()
-                    douyuLoggedIn = false
                   }
                 }
                 isDouyu -> showDouyuLoginSheet = true
